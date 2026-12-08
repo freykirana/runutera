@@ -234,3 +234,25 @@ test("antrean petugas hanya unitnya", async () => {
   assert.ok(!other.some((c: { receipt: string }) => c.receipt === r));
   assert.equal((await queueRoute.GET(http("/api/queue", "warga"))).status, 403);
 });
+
+test("'AKTIF' hanya bila petugas mencatat bukti instansi mengonfirmasi aktif", async () => {
+  const toResult = async (confirmsActive: boolean) => {
+    const r = await forwardedCase();
+    const res = await evidenceRoute.POST(post(`/api/cases/${r}/evidence`, "petugas",
+      { kind: "hasil", reference: "Jawaban instansi", confirmsActive }), ctx(r));
+    const { id } = await res.json();
+    assert.equal((await move(r, "petugas", { toStage: "HASIL_TERKONFIRMASI", reasonCode: "HASIL_DITERIMA", evidenceId: id })).status, 201);
+    return view(r);
+  };
+  const notConfirmed = await toResult(false);
+  assert.equal(notConfirmed.stage, "HASIL_TERKONFIRMASI");
+  assert.equal(notConfirmed.outcome, null); // HASIL_TERKONFIRMASI saja tidak cukup
+  const confirmed = await toResult(true);
+  assert.equal(confirmed.outcome, "AKTIF");
+
+  // tanda konfirmasi hanya untuk bukti jenis "hasil"
+  const r = await newCase();
+  await move(r, "petugas", { toStage: "PEMERIKSAAN", reasonCode: "BERKAS_LENGKAP" });
+  const bad = await evidenceRoute.POST(post(`/api/cases/${r}/evidence`, "petugas", { kind: "penyerahan", reference: "x", confirmsActive: true }), ctx(r));
+  assert.equal(bad.status, 400);
+});

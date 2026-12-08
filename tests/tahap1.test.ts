@@ -32,7 +32,7 @@ test("pengaman seed menolak database online", () => {
 test("db seed jalan dan bisa diulang", () => {
   for (let i = 0; i < 2; i++) execSync("npx prisma db seed", { stdio: "ignore" });
   assert.equal(psql(dbName("DATABASE_URL"), 'SELECT count(*) FROM "Holiday"'), "51");
-  assert.equal(psql(dbName("DATABASE_URL"), 'SELECT minutes FROM "DeadlineRule"'), "15");
+  assert.equal(psql(dbName("DATABASE_URL"), `SELECT minutes FROM "DeadlineRule" WHERE "serviceCode" = 'REAKTIVASI_PBI_JKN'`), "15");
 });
 
 test("waktu tersimpan benar di database ber-zona Asia/Jakarta", async () => {

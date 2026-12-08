@@ -4,6 +4,7 @@ import type { Stage } from "../generated/prisma/client";
 import { Stage as STAGES } from "../generated/prisma/enums";
 import { getCase, HttpError, requireRole, type SessionUser } from "./access";
 import { checkpointCaseIds, insertCheckpoint, readCheckpoints } from "./checkpoint";
+import { openDeadline, stateOf } from "./deadlines";
 import { simNow } from "./clock";
 import { appendEvent, eventHash, GENESIS_HASH, lockCase } from "./events";
 import { prisma } from "./prisma";
@@ -26,14 +27,15 @@ const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 export async function addEvidence(user: SessionUser, receipt: string, body: unknown) {
   requireRole(user, "petugas");
   const c = await getCase(user, receipt);
-  const { kind, reference } = (body ?? {}) as Record<string, unknown>;
-  if (!EVIDENCE_KINDS.includes(str(kind) ?? "") || !str(reference) || (reference as string).length > 500)
+  const { kind, reference, confirmsActive = false } = (body ?? {}) as Record<string, unknown>;
+  if (!EVIDENCE_KINDS.includes(str(kind) ?? "") || !str(reference) || (reference as string).length > 500
+    || typeof confirmsActive !== "boolean" || (confirmsActive && kind !== "hasil"))
     throw new HttpError(400, "data_tidak_valid");
   // shortcut: bukti berupa referensi teks; berkas bukti (dengan hash berkas) menyusul di tahap 6
-  const sha256 = createHash("sha256").update(JSON.stringify(["runutera.evidence.v1", kind, reference, null])).digest("hex");
+  const sha256 = createHash("sha256").update(JSON.stringify(["runutera.evidence.v1", kind, reference, null, confirmsActive])).digest("hex");
   return prisma.evidence.create({
-    data: { caseId: c.id, kind: kind as string, reference: reference as string, sha256, createdAt: await simNow(prisma) },
-    select: { id: true, kind: true, sha256: true },
+    data: { caseId: c.id, kind: kind as string, reference: reference as string, confirmsActive, sha256, createdAt: await simNow(prisma) },
+    select: { id: true, kind: true, sha256: true, confirmsActive: true },
   });
 }
 
@@ -47,6 +49,7 @@ export async function transitionCase(user: SessionUser, receipt: string, body: u
     throw new HttpError(400, "data_tidak_valid");
   const to = toStage as Stage;
   if (to === "DITERUSKAN" && !destinationCode) throw new HttpError(422, "tujuan_wajib");
+  await ensureOverdue(c.id); // keterlambatan tahap lama dicatat sebelum tahap ditutup
 
   const event = await prisma.$transaction(async (tx) => {
     await lockCase(tx, c.id);
@@ -147,4 +150,57 @@ export async function verifyAll() {
     if (v.status === "rusak") broken.push({ caseId: id, reason: v.reason });
   }
   return { missingCases, broken };
+}
+
+// Penanda terlambat: satu per instans tahap (ON CONFLICT DO NOTHING). Hanya jika benar-benar masuk:
+// peristiwa, satu draf eskalasi, lalu checkpoint (sebelum eskalasi). Aman untuk refresh dan permintaan serentak.
+export async function ensureOverdue(caseId: string) {
+  const d = await openDeadline(caseId);
+  if (!d || d.overdue) return;
+  const now = await simNow(prisma);
+  if ((await stateOf(d, now)).status !== "lewat") return;
+  const marked = await prisma.$transaction(async (tx) => {
+    await lockCase(tx, caseId);
+    const inserted = await tx.$executeRaw`INSERT INTO "OverdueMarker" ("deadlineId", "markedAt") VALUES (${d.id}, ${now}) ON CONFLICT DO NOTHING`;
+    if (!inserted) return false;
+    await appendEvent(tx, caseId, { actorRole: "sistem", actorId: "sistem", stage: d.stage, reasonCode: "TENGGAT_TERLAMPAUI" });
+    await tx.escalationDraft.create({ data: { deadlineId: d.id, status: "draf", createdAt: now } });
+    // Tahap 8: ai_job A03 disisipkan di sini, dalam transaksi yang sama
+    return true;
+  });
+  if (marked) await sealCase(caseId);
+}
+
+const PAUSE_REASON = /^[A-Z0-9_]{2,58}$/;
+
+// Jeda hanya bila aturan tahap mengizinkan; jeda dan lanjut dicatat sebagai peristiwa (tahap tetap)
+export async function pauseDeadline(user: SessionUser, receipt: string, body: unknown) {
+  requireRole(user, "petugas");
+  const c = await getCase(user, receipt);
+  const reason = str((body as { reasonCode?: unknown } | null)?.reasonCode) ?? "";
+  if (!PAUSE_REASON.test(reason)) throw new HttpError(400, "data_tidak_valid");
+  await ensureOverdue(c.id);
+  return prisma.$transaction(async (tx) => {
+    await lockCase(tx, c.id);
+    const d = await tx.stageDeadline.findFirst({ where: { caseId: c.id, endedAt: null }, include: { rule: true, pauses: { where: { resumedAt: null } } } });
+    if (!d) throw new HttpError(409, "tidak_ada_tenggat");
+    if (!d.rule.pausable) throw new HttpError(409, "jeda_tidak_diizinkan");
+    if (d.pauses.length) throw new HttpError(409, "sudah_dijeda");
+    const e = await appendEvent(tx, c.id, { actorRole: "petugas", actorId: user.id, stage: d.stage, reasonCode: `JEDA_${reason}` });
+    await tx.stagePause.create({ data: { deadlineId: d.id, reason, pausedAt: e.occurredAt } });
+    return { pausedAt: e.occurredAt, reason };
+  });
+}
+
+export async function resumeDeadline(user: SessionUser, receipt: string) {
+  requireRole(user, "petugas");
+  const c = await getCase(user, receipt);
+  return prisma.$transaction(async (tx) => {
+    await lockCase(tx, c.id);
+    const pause = await tx.stagePause.findFirst({ where: { resumedAt: null, deadline: { caseId: c.id, endedAt: null } }, include: { deadline: true } });
+    if (!pause) throw new HttpError(409, "tidak_sedang_dijeda");
+    const e = await appendEvent(tx, c.id, { actorRole: "petugas", actorId: user.id, stage: pause.deadline.stage, reasonCode: "JEDA_SELESAI" });
+    await tx.stagePause.update({ where: { id: pause.id }, data: { resumedAt: e.occurredAt } });
+    return { resumedAt: e.occurredAt };
+  });
 }

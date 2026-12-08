@@ -86,6 +86,6 @@ export async function listQueue(user: SessionUser) {
   requireRole(user, "petugas");
   return prisma.case.findMany({
     where: await readableBy(user), orderBy: { createdAt: "asc" },
-    select: { receipt: true, stage: true, createdAt: true },
+    select: { id: true, receipt: true, stage: true, createdAt: true },
   });
 }

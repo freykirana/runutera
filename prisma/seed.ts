@@ -1,5 +1,6 @@
 // guard
 import "dotenv/config";
+import { HOLIDAYS } from "../lib/holidays";
 const remote = [process.env.DATABASE_URL, process.env.CHECKPOINT_URL]
   .some((u) => !["localhost", "127.0.0.1"].includes(new URL(u!).hostname));
 if (remote && process.env.ALLOW_REMOTE_SEED !== "yes")
@@ -15,7 +16,9 @@ const UNIT = "DINSOS_SMG";
 // Panduan PPID Kota Semarang
 const REQUIREMENTS = ["Kartu Keluarga", "Surat keterangan dari fasilitas kesehatan tingkat pertama"];
 const SOP_EFFECTIVE = new Date("2026-01-01T00:00:00+07:00"); // (usulan) cek tanggal berlaku panduan resmi
-const DEMO_TARGET_MINUTES = 15; // (usulan) target simulasi demo, bukan standar instansi
+const DEMO_TARGET_MINUTES = 15; // (usulan) target simulasi demo, bukan standar instansi; dihitung dalam jam kantor
+// Standar Dinsos 30 menit hanya untuk keluaran SURAT setelah berkas lengkap. Jangan dijadikan aturan
+// tahap DITERUSKAN/HASIL_TERKONFIRMASI: waktu aktivasi kepesertaan butuh konfirmasi instansi tersendiri.
 
 // Semua rekaan. Default kata sandi hanya untuk localhost (lihat pengaman di atas).
 const DEMO_PASSWORD = process.env.SEED_PASSWORD || "runutera-demo";
@@ -44,17 +47,6 @@ const SUBMISSIONS = [
 const SECOND_CASE = { email: "warga1@runutera.test", key: "00000000-0000-4000-8000-000000000004",
   formData: { ...SAMPLE_FORM, keperluan: "Reaktivasi PBI JKN (kasus kedua, rekaan)" } };
 
-// SKB 3 Menteri, format bulan-tanggal
-const HOLIDAYS: Record<number, { libur: string[]; cuti_bersama: string[] }> = {
-  2026: {
-    libur: ["01-01", "01-16", "02-17", "03-19", "03-21", "03-22", "04-03", "04-05", "05-01", "05-14", "05-27", "05-31", "06-01", "06-16", "08-17", "08-25", "12-25"],
-    cuti_bersama: ["02-16", "03-18", "03-20", "03-23", "03-24", "05-15", "05-28", "12-24"],
-  },
-  2027: {
-    libur: ["01-01", "01-05", "02-06", "03-08", "03-10", "03-11", "03-26", "03-28", "05-01", "05-06", "05-17", "05-20", "06-01", "06-06", "08-15", "08-17", "12-25", "12-26"],
-    cuti_bersama: ["02-05", "03-09", "03-12", "03-15", "03-25", "05-18", "05-19", "12-24"],
-  },
-};
 
 async function main() {
 const { prisma } = await import("../lib/prisma");
@@ -71,8 +63,9 @@ await prisma.sopVersion.upsert({
 
 await prisma.deadlineRule.upsert({
   where: { serviceCode_stage_version: { serviceCode: SERVICE, stage: "PEMERIKSAAN", version: "demo-1" } },
-  update: {},
-  create: { serviceCode: SERVICE, stage: "PEMERIKSAAN", version: "demo-1", minutes: DEMO_TARGET_MINUTES, label: "Target internal demo" },
+  update: { effectiveFrom: SOP_EFFECTIVE },
+  create: { serviceCode: SERVICE, stage: "PEMERIKSAAN", version: "demo-1", minutes: DEMO_TARGET_MINUTES, label: "Target internal demo",
+    effectiveFrom: SOP_EFFECTIVE },
 });
 
 await prisma.holidayCalendar.upsert({
@@ -120,12 +113,12 @@ if ((await prisma.case.findUniqueOrThrow({ where: { receipt } })).stage === "DIA
   const handover = await addEvidence(staff, receipt, { kind: "penyerahan", reference: "Surat pengantar 400/REKAAN-001/2026" });
   await transitionCase(staff, receipt, { toStage: "DITERUSKAN", reasonCode: "DITERUSKAN_KE_INSTANSI",
     destinationCode: "BPJS_KESEHATAN", evidenceId: handover.id });
-  const result = await addEvidence(staff, receipt, { kind: "hasil", reference: "Konfirmasi kepesertaan aktif REKAAN-0001" });
+  const result = await addEvidence(staff, receipt, { kind: "hasil", reference: "Konfirmasi kepesertaan aktif REKAAN-0001", confirmsActive: true });
   await transitionCase(staff, receipt, { toStage: "HASIL_TERKONFIRMASI", reasonCode: "KEPESERTAAN_AKTIF", evidenceId: result.id });
 }
 
 await prisma.$disconnect();
-console.log("Seed tahap 4 selesai.");
+console.log("Seed tahap 5 selesai.");
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

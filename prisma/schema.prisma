@@ -193,14 +193,15 @@ model VerificationResult {
 }
 
 model DeadlineRule {
-  id          String          @id @default(cuid())
-  serviceCode String
-  stage       Stage
-  version     String
-  minutes     Int
-  label       String // misalnya "Target internal demo"
-  pausable    Boolean         @default(false)
-  deadlines   StageDeadline[]
+  id            String          @id @default(cuid())
+  serviceCode   String
+  stage         Stage
+  version       String
+  minutes       Int
+  label         String // misalnya "Target internal demo"
+  pausable      Boolean         @default(false)
+  effectiveFrom DateTime        @default(now()) @db.Timestamptz(3) // versi dipilih saat tahap dimulai
+  deadlines     StageDeadline[]
 
   @@unique([serviceCode, stage, version])
 }
@@ -220,6 +221,8 @@ model StageDeadline {
   pauses          StagePause[]
   overdue         OverdueMarker?
   draft           EscalationDraft?
+
+  @@index([caseId, endedAt])
 }
 
 model StagePause {
@@ -285,15 +288,16 @@ model FileData {
 }
 
 model Evidence {
-  id        String          @id @default(cuid())
-  caseId    String
-  kind      String // penyerahan | hasil | pengiriman_draf
-  sha256    String // hash bukti; dicatat di peristiwa sebagai evidenceSha256
-  reference String?
-  fileId    String?
-  createdAt DateTime        @db.Timestamptz(3)
-  case      Case            @relation(fields: [caseId], references: [id])
-  file      FileAttachment? @relation(fields: [fileId], references: [id])
+  id             String          @id @default(cuid())
+  caseId         String
+  kind           String // penyerahan | hasil | pengiriman_draf
+  sha256         String // hash bukti; dicatat di peristiwa sebagai evidenceSha256
+  confirmsActive Boolean         @default(false) // dicatat petugas: bukti instansi mengonfirmasi kepesertaan aktif
+  reference      String?
+  fileId         String?
+  createdAt      DateTime        @db.Timestamptz(3)
+  case           Case            @relation(fields: [caseId], references: [id])
+  file           FileAttachment? @relation(fields: [fileId], references: [id])
 }
 
 // Satu draf per keterlambatan
