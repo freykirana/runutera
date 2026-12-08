@@ -23,8 +23,12 @@ export function contentHash(serviceCode: string, regionCode: string, formData: u
     ["runutera.submission.v1", serviceCode, regionCode, canonical(formData), [...fileSha256].sort()])).digest("hex");
 }
 
+// Versi yang sedang berlaku: tanggal berlaku paling akhir yang sudah lewat
 export function findSop(serviceCode: string, regionCode: string) {
-  return prisma.sopVersion.findFirst({ where: { serviceCode, regionCode }, orderBy: { version: "desc" } });
+  return prisma.sopVersion.findFirst({
+    where: { serviceCode, regionCode, effectiveFrom: { lte: new Date() } },
+    orderBy: { effectiveFrom: "desc" },
+  });
 }
 
 // Pemilik sama + kunci draf sama + hash isi sama = resi lama
@@ -58,6 +62,8 @@ export async function submitCase(user: SessionUser, body: unknown): Promise<{ re
         });
         await tx.caseDetail.create({ data: { caseId: c.id, formData: formData as Prisma.InputJsonValue } });
         await appendEvent(tx, c.id, { actorRole: "warga", actorId: user.id, stage: "DIAJUKAN", reasonCode: "DITERIMA_APLIKASI" });
+        // Tahap 8: ai_job (A02, A04) WAJIB disisipkan di sini, dalam transaksi yang sama dengan kasus,
+        // unik (module, subjectId, inputVersion); dijalankan dengan after() setelah transaksi selesai.
         return c.receipt;
       });
       return { receipt, created: true };

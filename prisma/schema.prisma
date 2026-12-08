@@ -102,14 +102,15 @@ model StaffUnit {
 }
 
 model SopVersion {
-  id           String   @id @default(cuid())
-  serviceCode  String
-  regionCode   String
-  version      String
-  url          String
-  unitCode     String // unit yang memeriksa layanan ini
-  requirements String[] // daftar berkas untuk panduan F01; tetap ada saat AI mati
-  cases        Case[]
+  id            String   @id @default(cuid())
+  serviceCode   String
+  regionCode    String
+  version       String
+  url           String
+  unitCode      String // unit yang memeriksa layanan ini
+  requirements  String[] // daftar berkas untuk panduan F01; tetap ada saat AI mati
+  effectiveFrom DateTime @default(now()) @db.Timestamptz(3) // versi terbaru = berlaku paling akhir
+  cases         Case[]
 
   @@unique([serviceCode, regionCode, version])
 }
@@ -186,6 +187,7 @@ model VerificationResult {
   caseId     String   @id
   verifiedAt DateTime @db.Timestamptz(3)
   status     String // utuh | rusak
+  reason     String?
   checkedSeq Int
   case       Case     @relation(fields: [caseId], references: [id])
 }
@@ -286,6 +288,7 @@ model Evidence {
   id        String          @id @default(cuid())
   caseId    String
   kind      String // penyerahan | hasil | pengiriman_draf
+  sha256    String // hash bukti; dicatat di peristiwa sebagai evidenceSha256
   reference String?
   fileId    String?
   createdAt DateTime        @db.Timestamptz(3)

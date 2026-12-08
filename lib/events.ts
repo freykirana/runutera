@@ -22,8 +22,12 @@ export function eventHash(e: HashedFields): string {
 
 // Satu-satunya jalan menulis peristiwa. Wajib di dalam transaksi: mengunci baris Case,
 // lalu menyimpan peristiwa dan tahap kasus bersama-sama.
-export async function appendEvent(tx: Prisma.TransactionClient, caseId: string, input: EventInput) {
+export async function lockCase(tx: Prisma.TransactionClient, caseId: string) {
   await tx.$queryRaw`SELECT 1 FROM "Case" WHERE id = ${caseId} FOR UPDATE`;
+}
+
+export async function appendEvent(tx: Prisma.TransactionClient, caseId: string, input: EventInput) {
+  await lockCase(tx, caseId);
   const last = await tx.caseEvent.findFirst({ where: { caseId }, orderBy: { seq: "desc" }, select: { seq: true, hash: true } });
   const fields: HashedFields = {
     ...input,

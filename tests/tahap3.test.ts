@@ -146,3 +146,17 @@ test("seed online tanpa SEED_PASSWORD gagal sebelum menyambung", () => {
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /SEED_PASSWORD wajib/);
 });
+
+test("versi SOP dipilih dari tanggal berlaku, bukan urutan teks; versi masa depan diabaikan", async () => {
+  const service = `SOP_${RUN}`;
+  const day = (d: number) => new Date(Date.now() + d * 86_400_000);
+  await prisma.sopVersion.createMany({
+    data: [
+      { version: "2026-9", effectiveFrom: day(-30) },
+      { version: "2026-10", effectiveFrom: day(-1) }, // teks "2026-10" < "2026-9", tetapi berlaku lebih baru
+      { version: "2027-1", effectiveFrom: day(30) },
+    ].map((v) => ({ ...v, serviceCode: service, regionCode: REGION, url: "https://contoh.test", unitCode: "UNIT_UJI", requirements: [] })),
+  });
+  const res = await (await panduanRoute.GET(new Request(`${BASE}/api/panduan?service=${service}&region=${REGION}`))).json();
+  assert.equal(res.sopVersion, "2026-10");
+});

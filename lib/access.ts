@@ -80,3 +80,12 @@ export async function revokeGrant(user: SessionUser, receipt: string, grantId: s
   });
   if (!count && !(await prisma.caseGrant.findFirst({ where: { id: grantId, caseId: c.id } }))) throw notFound();
 }
+
+// Antrean petugas: aturan yang sama dengan membuka kasus (unit penugasan)
+export async function listQueue(user: SessionUser) {
+  requireRole(user, "petugas");
+  return prisma.case.findMany({
+    where: await readableBy(user), orderBy: { createdAt: "asc" },
+    select: { receipt: true, stage: true, createdAt: true },
+  });
+}
