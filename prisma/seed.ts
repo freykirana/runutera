@@ -4,8 +4,10 @@ const remote = [process.env.DATABASE_URL, process.env.CHECKPOINT_URL]
   .some((u) => !["localhost", "127.0.0.1"].includes(new URL(u!).hostname));
 if (remote && process.env.ALLOW_REMOTE_SEED !== "yes")
   throw new Error("Seed ke database online diblokir.");
+if (remote && !process.env.SEED_PASSWORD)
+  throw new Error("SEED_PASSWORD wajib diisi untuk seed ke database online.");
 
-// Tahap 1: data acuan. Tahap 2: akun. Kasus (tahap 3+) ditambah lewat fungsi aplikasi.
+// Tahap 1: data acuan. Tahap 2: akun. Tahap 3: pengajuan, lewat fungsi aplikasi yang sama.
 
 const SERVICE = "REAKTIVASI_PBI_JKN";
 const REGION = "3374"; // Kota Semarang (kode wilayah Kemendagri)
@@ -14,14 +16,28 @@ const UNIT = "DINSOS_SMG";
 const REQUIREMENTS = ["Kartu Keluarga", "Surat keterangan dari fasilitas kesehatan tingkat pertama"];
 const DEMO_TARGET_MINUTES = 15; // (usulan) target simulasi demo, bukan standar instansi
 
-// Semua rekaan. Kata sandi demo bersama; ganti sebelum seed ke database online.
-const DEMO_PASSWORD = "runutera-demo";
+// Semua rekaan. Default kata sandi hanya untuk localhost (lihat pengaman di atas).
+const DEMO_PASSWORD = process.env.SEED_PASSWORD || "runutera-demo";
 const ACCOUNTS = [
   { email: "warga1@runutera.test", name: "Sari Wulandari (rekaan)", role: "warga" },
   { email: "warga2@runutera.test", name: "Budi Santoso (rekaan)", role: "warga" },
   { email: "pendamping@runutera.test", name: "Rina Kusuma (rekaan)", role: "pendamping" },
   { email: "petugas.dinsos@runutera.test", name: "Petugas Dinsos (rekaan)", role: "petugas", unit: UNIT },
   { email: "petugas.dukcapil@runutera.test", name: "Petugas Dukcapil (rekaan)", role: "petugas", unit: "DUKCAPIL_SMG" },
+];
+
+// Kunci draf tetap agar seed bisa diulang tanpa menggandakan kasus. Isi contoh: usulan, sepakati dengan tim.
+const SAMPLE_FORM = {
+  nama: "Sari Wulandari (rekaan)", nik: "3374999999990001", noHp: "081299990001",
+  alamat: "Kel. Contoh, Kota Semarang (rekaan)", keperluan: "Reaktivasi PBI JKN",
+};
+const SUBMISSIONS = [
+  { email: "warga1@runutera.test", key: "00000000-0000-4000-8000-000000000001", formData: SAMPLE_FORM },
+  // pasangan mirip untuk A04: dua draf berbeda dari warga yang sama untuk kejadian yang sama
+  { email: "warga2@runutera.test", key: "00000000-0000-4000-8000-000000000002",
+    formData: { ...SAMPLE_FORM, nama: "Budi Santoso (rekaan)", nik: "3374999999990002", noHp: "081299990002" } },
+  { email: "warga2@runutera.test", key: "00000000-0000-4000-8000-000000000003",
+    formData: { ...SAMPLE_FORM, nama: "Budi Santoso (rekaan)", nik: "3374999999990002", noHp: "0812-9999-0002" } },
 ];
 
 // SKB 3 Menteri, format bulan-tanggal
@@ -81,8 +97,15 @@ for (const { unit, ...a } of ACCOUNTS) {
   if (unit) await prisma.staffUnit.upsert({ where: { userId: user.id }, update: { unitCode: unit }, create: { userId: user.id, unitCode: unit } });
 }
 
+const { submitCase } = await import("../lib/cases");
+for (const s of SUBMISSIONS) {
+  const u = await prisma.user.findUniqueOrThrow({ where: { email: s.email } });
+  await submitCase({ id: u.id, role: u.role ?? "" },
+    { submissionKey: s.key, serviceCode: SERVICE, regionCode: REGION, formData: s.formData });
+}
+
 await prisma.$disconnect();
-console.log("Seed tahap 2 selesai.");
+console.log("Seed tahap 3 selesai.");
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

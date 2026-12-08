@@ -31,6 +31,10 @@ export async function withUser(req: Request, fn: (user: SessionUser) => Promise<
   }
 }
 
+export function requireRole(user: SessionUser, role: string) {
+  if (user.role !== role) throw new HttpError(403, "peran_tidak_berhak");
+}
+
 async function readableBy(user: SessionUser): Promise<Prisma.CaseWhereInput> {
   const or: Prisma.CaseWhereInput[] = [{ ownerId: user.id }];
   if (user.role === "pendamping")
