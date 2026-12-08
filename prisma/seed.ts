@@ -5,12 +5,24 @@ const remote = [process.env.DATABASE_URL, process.env.CHECKPOINT_URL]
 if (remote && process.env.ALLOW_REMOTE_SEED !== "yes")
   throw new Error("Seed ke database online diblokir.");
 
-// Tahap 1: data acuan saja. Akun (tahap 2) dan kasus (tahap 3+) ditambah lewat fungsi aplikasi.
+// Tahap 1: data acuan. Tahap 2: akun. Kasus (tahap 3+) ditambah lewat fungsi aplikasi.
 
 const SERVICE = "REAKTIVASI_PBI_JKN";
 const REGION = "3374"; // Kota Semarang (kode wilayah Kemendagri)
 const UNIT = "DINSOS_SMG";
+// Panduan PPID Kota Semarang
+const REQUIREMENTS = ["Kartu Keluarga", "Surat keterangan dari fasilitas kesehatan tingkat pertama"];
 const DEMO_TARGET_MINUTES = 15; // (usulan) target simulasi demo, bukan standar instansi
+
+// Semua rekaan. Kata sandi demo bersama; ganti sebelum seed ke database online.
+const DEMO_PASSWORD = "runutera-demo";
+const ACCOUNTS = [
+  { email: "warga1@runutera.test", name: "Sari Wulandari (rekaan)", role: "warga" },
+  { email: "warga2@runutera.test", name: "Budi Santoso (rekaan)", role: "warga" },
+  { email: "pendamping@runutera.test", name: "Rina Kusuma (rekaan)", role: "pendamping" },
+  { email: "petugas.dinsos@runutera.test", name: "Petugas Dinsos (rekaan)", role: "petugas", unit: UNIT },
+  { email: "petugas.dukcapil@runutera.test", name: "Petugas Dukcapil (rekaan)", role: "petugas", unit: "DUKCAPIL_SMG" },
+];
 
 // SKB 3 Menteri, format bulan-tanggal
 const HOLIDAYS: Record<number, { libur: string[]; cuti_bersama: string[] }> = {
@@ -29,9 +41,9 @@ const { prisma } = await import("../lib/prisma");
 
 await prisma.sopVersion.upsert({
   where: { serviceCode_regionCode_version: { serviceCode: SERVICE, regionCode: REGION, version: "2026-1" } },
-  update: {},
+  update: { requirements: REQUIREMENTS },
   create: {
-    serviceCode: SERVICE, regionCode: REGION, version: "2026-1", unitCode: UNIT,
+    serviceCode: SERVICE, regionCode: REGION, version: "2026-1", unitCode: UNIT, requirements: REQUIREMENTS,
     url: "https://ppid.semarangkota.go.id/cara-reaktivasi-kepesertaan-bpjs-kesehatan-pbi-yang-tidak-aktif/",
   },
 });
@@ -61,8 +73,16 @@ await prisma.aiModule.createMany({
   data: ["A01", "A02", "A03", "A04"].map((module) => ({ module, enabled: false })),
 });
 
+const { auth } = await import("../lib/auth");
+for (const { unit, ...a } of ACCOUNTS) {
+  const user = (await prisma.user.findUnique({ where: { email: a.email } }))
+    // shortcut: tipe Better Auth hanya mengenal peran admin|user tanpa opsi `roles`; runtime menerima string apa pun. Ganti jika access control dipasang.
+    ?? (await auth.api.createUser({ body: { ...a, role: a.role as "user", password: DEMO_PASSWORD } })).user;
+  if (unit) await prisma.staffUnit.upsert({ where: { userId: user.id }, update: { unitCode: unit }, create: { userId: user.id, unitCode: unit } });
+}
+
 await prisma.$disconnect();
-console.log("Seed tahap 1 selesai.");
+console.log("Seed tahap 2 selesai.");
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

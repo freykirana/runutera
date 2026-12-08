@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --env-file=.env.test --import tsx --test \"tests/**/*.test.ts\""
+    "test": "node --env-file=.env.test --import tsx --test \"tests/**/*.test.ts\"",
+    "ai": "tsx scripts/ai.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10",

@@ -102,13 +102,14 @@ model StaffUnit {
 }
 
 model SopVersion {
-  id          String @id @default(cuid())
-  serviceCode String
-  regionCode  String
-  version     String
-  url         String
-  unitCode    String // unit yang memeriksa layanan ini
-  cases       Case[]
+  id           String   @id @default(cuid())
+  serviceCode  String
+  regionCode   String
+  version      String
+  url          String
+  unitCode     String // unit yang memeriksa layanan ini
+  requirements String[] // daftar berkas untuk panduan F01; tetap ada saat AI mati
+  cases        Case[]
 
   @@unique([serviceCode, regionCode, version])
 }
